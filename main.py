@@ -1,4 +1,5 @@
 import pygame
+import os
 import random
 import sys
 import math
@@ -12,6 +13,128 @@ pygame.init()
 SCREEN_WIDTH = 1024
 SCREEN_HEIGHT = 768
 FPS = 60
+
+def _resolve_examples_data_dir():
+    try:
+        import pygame.examples as pg_examples
+        base = os.path.dirname(pg_examples.__file__)
+        data_dir = os.path.join(base, "data")
+        return data_dir if os.path.isdir(data_dir) else None
+    except Exception:
+        return None
+
+def _find_sound_path(preferred_dir: str, filename: str, fallback_dir: str, fallback_candidates=None):
+    # 1) 项目 assets/sounds 优先
+    try:
+        if preferred_dir and filename:
+            p = os.path.join(preferred_dir, filename)
+            if os.path.isfile(p):
+                print(f"[SFX] Using asset: {p}")
+                return p
+    except Exception:
+        pass
+
+    # 2) pygame.examples.data 回退
+    try:
+        if fallback_dir:
+            # 2.1 优先同名
+            same = os.path.join(fallback_dir, filename)
+            if os.path.isfile(same):
+                print(f"[SFX] Fallback to examples: {same}")
+                return same
+            # 2.2 候选名匹配
+            if fallback_candidates:
+                for cand in fallback_candidates:
+                    c = os.path.join(fallback_dir, cand)
+                    if os.path.isfile(c):
+                        print(f"[SFX] Fallback candidate: {c}")
+                        return c
+            # 2.3 任意 .wav 兜底
+            try:
+                for f in os.listdir(fallback_dir):
+                    if f.lower().endswith('.wav'):
+                        c = os.path.join(fallback_dir, f)
+                        print(f"[SFX] Fallback any wav: {c}")
+                        return c
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+    print(f"[SFX] Not found: {filename}")
+    return None
+
+# 自动定义音效路径（优先项目 assets/sounds，其次 pygame.examples.data）
+_ASSETS_SOUNDS_DIR = os.path.join(os.path.dirname(__file__), 'assets', 'sounds')
+_EXAMPLES_DATA_DIR = _resolve_examples_data_dir()
+
+SND_POP_PATH = _find_sound_path(
+    _ASSETS_SOUNDS_DIR, 'pop.wav', _EXAMPLES_DATA_DIR,
+    fallback_candidates=['pop.wav', 'boom.wav', 'laser.wav']
+)
+SND_DROP_PATH = _find_sound_path(
+    _ASSETS_SOUNDS_DIR, 'drop.wav', _EXAMPLES_DATA_DIR,
+    fallback_candidates=['drop.wav', 'house_lo.wav', 'drum.wav']
+)
+SND_LEVEL_CLEAR_PATH = _find_sound_path(
+    _ASSETS_SOUNDS_DIR, 'level_clear.wav', _EXAMPLES_DATA_DIR,
+    fallback_candidates=['level_clear.wav', 'secosmic_lo.wav', 'house_lo.wav']
+)
+SND_WIN_PATH = _find_sound_path(
+    _ASSETS_SOUNDS_DIR, 'win.wav', _EXAMPLES_DATA_DIR,
+    fallback_candidates=['win.wav', 'secosmic_lo.wav', 'house_lo.wav']
+)
+SND_BGM_PATH = _find_sound_path(
+    _ASSETS_SOUNDS_DIR, 'bgm.wav', _EXAMPLES_DATA_DIR,
+    fallback_candidates=['bgm.wav', 'secosmic_lo.wav', 'house_lo.wav']
+)
+
+# 第二段循环背景音乐，尽量与第一段不同
+SND_BGM2_PATH = _find_sound_path(
+    _ASSETS_SOUNDS_DIR, 'bgm2.wav', _EXAMPLES_DATA_DIR,
+    fallback_candidates=['bgm2.wav', 'house_lo.wav', 'secosmic_lo.wav']
+)
+
+def _ensure_unique_drop_sound(drop_path: str, all_other_paths: set, assets_dir: str, fallback_dir: str) -> str:
+    """确保落地音效不与任何其他音效重复"""
+    try:
+        # 如果当前路径不与其他音效重复，直接返回
+        if drop_path and drop_path not in all_other_paths:
+            return drop_path
+        
+        # 需要更换，优先从项目assets中寻找不同的文件
+        if assets_dir and os.path.isdir(assets_dir):
+            for f in os.listdir(assets_dir):
+                if f.lower().endswith('.wav'):
+                    cand = os.path.join(assets_dir, f)
+                    if cand not in all_other_paths:
+                        print(f"[SFX] Drop changed to avoid duplicates: {cand}")
+                        return cand
+        
+        # 从回退目录寻找不同的文件
+        if fallback_dir and os.path.isdir(fallback_dir):
+            for f in os.listdir(fallback_dir):
+                if f.lower().endswith('.wav'):
+                    cand = os.path.join(fallback_dir, f)
+                    if cand not in all_other_paths:
+                        print(f"[SFX] Drop changed to avoid duplicates (fallback): {cand}")
+                        return cand
+        
+        # 如果都找不到，打印警告但返回原路径
+        print(f"[SFX] Warning: Could not find unique drop sound, using: {drop_path}")
+    except Exception as e:
+        print(f"[SFX] Error ensuring unique drop sound: {e}")
+    
+    return drop_path
+
+# 确保落地音效不与任何其他音效重复
+_all_sound_paths = set([p for p in [
+    SND_POP_PATH, SND_LEVEL_CLEAR_PATH, SND_WIN_PATH, 
+    SND_BGM_PATH, SND_BGM2_PATH
+] if p])
+SND_DROP_PATH = _ensure_unique_drop_sound(
+    SND_DROP_PATH, _all_sound_paths, _ASSETS_SOUNDS_DIR, _EXAMPLES_DATA_DIR
+)
 
 # 颜色定义（马卡龙色系，低饱和度）
 COLORS = {
@@ -28,6 +151,37 @@ COLORS = {
     'TRANSPARENT_BG': (0, 0, 0, 180),
     'HEART_PINK': (255, 182, 193)  # 桃心粉色
 }
+
+# UI 辅助绘制函数（仅影响界面外观，不改变游戏逻辑）
+def draw_vertical_gradient(surface: pygame.Surface, top_color, bottom_color):
+    height = surface.get_height()
+    width = surface.get_width()
+    for y in range(height):
+        ratio = y / max(1, height - 1)
+        r = int(top_color[0] + (bottom_color[0] - top_color[0]) * ratio)
+        g = int(top_color[1] + (bottom_color[1] - top_color[1]) * ratio)
+        b = int(top_color[2] + (bottom_color[2] - top_color[2]) * ratio)
+        pygame.draw.line(surface, (r, g, b), (0, y), (width, y))
+
+def draw_shadowed_text(surface: pygame.Surface, font: pygame.font.Font, text: str, color, center):
+    shadow_offset = (2, 2)
+    shadow_color = (0, 0, 0)
+    text_surface = font.render(text, True, color)
+    shadow_surface = font.render(text, True, shadow_color)
+    rect = text_surface.get_rect(center=center)
+    shadow_rect = shadow_surface.get_rect(center=(center[0] + shadow_offset[0], center[1] + shadow_offset[1]))
+    surface.blit(shadow_surface, shadow_rect)
+    surface.blit(text_surface, rect)
+    return rect
+
+def draw_rounded_panel(surface: pygame.Surface, rect: pygame.Rect, fill_color, border_color=None, border_width=0, radius=16, shadow=False):
+    if shadow:
+        shadow_rect = rect.copy()
+        shadow_rect.topleft = (rect.left + 6, rect.top + 6)
+        pygame.draw.rect(surface, (0, 0, 0, 60), shadow_rect, border_radius=radius)
+    pygame.draw.rect(surface, fill_color, rect, border_radius=radius)
+    if border_color and border_width > 0:
+        pygame.draw.rect(surface, border_color, rect, border_width, border_radius=radius)
 
 # 气球颜色列表
 BALLOON_COLORS = [
@@ -81,9 +235,13 @@ class Balloon:
         if not self.active:
             return
             
+        # 绘制气球轮廓提升对比度
+        outline_rect = (self.x - self.radius - 2, self.y - self.radius - 2, self.radius * 2 + 4, self.radius * 2 + 4)
+        pygame.draw.ellipse(screen, (255, 255, 255), outline_rect)
+        pygame.draw.ellipse(screen, (0, 0, 0), outline_rect, 2)
         # 绘制气球主体（椭圆）
-        pygame.draw.ellipse(screen, self.color, 
-                          (self.x - self.radius, self.y - self.radius, 
+        pygame.draw.ellipse(screen, self.color,
+                          (self.x - self.radius, self.y - self.radius,
                            self.radius * 2, self.radius * 2))
         
         # 绘制绳子
@@ -92,7 +250,10 @@ class Balloon:
                         (self.x, self.string_y),
                         3)
         
-        # 绘制字母（先绘制字母，确保清晰可见）
+        # 绘制字母（带阴影，提升可读性）
+        shadow = font.render(self.letter, True, (0, 0, 0))
+        shadow_rect = shadow.get_rect(center=(self.x + 2, self.y + 2))
+        screen.blit(shadow, shadow_rect)
         text_surface = font.render(self.letter, True, COLORS['WHITE'])
         text_rect = text_surface.get_rect(center=(self.x, self.y))
         screen.blit(text_surface, text_rect)
@@ -186,6 +347,59 @@ class Game:
         except:
             self.sounds_enabled = False
         
+        # 预加载音效
+        self.snd_pop = None
+        self.snd_drop = None
+        self.snd_level_clear = None
+        self.snd_win = None
+        self.snd_bgm2 = None
+        self.bgm2_channel = None
+        if self.sounds_enabled:
+            try:
+                self.snd_pop = pygame.mixer.Sound(SND_POP_PATH)
+            except:
+                self.snd_pop = None
+            try:
+                self.snd_drop = pygame.mixer.Sound(SND_DROP_PATH)
+            except:
+                self.snd_drop = None
+            try:
+                self.snd_level_clear = pygame.mixer.Sound(SND_LEVEL_CLEAR_PATH)
+            except:
+                self.snd_level_clear = None
+            try:
+                self.snd_win = pygame.mixer.Sound(SND_WIN_PATH)
+            except:
+                self.snd_win = None
+
+            # 背景音乐（循环播放）
+            try:
+                if SND_BGM_PATH:
+                    pygame.mixer.music.load(SND_BGM_PATH)
+                    pygame.mixer.music.play(-1)
+                    print(f"[BGM] Playing loop: {SND_BGM_PATH}")
+                else:
+                    print("[BGM] No BGM path resolved.")
+            except Exception as e:
+                print(f"[BGM] Failed to start: {e}")
+
+            # 第二段背景音乐：用 Sound 在独立通道循环（低音量，不影响音效通道）
+            try:
+                if SND_BGM2_PATH:
+                    self.snd_bgm2 = pygame.mixer.Sound(SND_BGM2_PATH)
+                    # 寻找空闲通道，不占用 music 通道
+                    self.bgm2_channel = pygame.mixer.find_channel()
+                    if self.bgm2_channel:
+                        self.bgm2_channel.set_volume(0.25)
+                        self.bgm2_channel.play(self.snd_bgm2, loops=-1)
+                        print(f"[BGM2] Playing loop on channel: {SND_BGM2_PATH}")
+                    else:
+                        print("[BGM2] No free channel for bgm2.")
+                else:
+                    print("[BGM2] No BGM2 path resolved.")
+            except Exception as e:
+                print(f"[BGM2] Failed to start: {e}")
+        
     def reset_level(self):
         self.balloons = []
         self.balloons_created = 0
@@ -265,11 +479,10 @@ class Game:
             self.score += 10
             self.level_stats['shot'] += 1
             self.total_balloons_shot += 1
-            # 播放击中音效（简单实现）
-            if self.sounds_enabled:
+            # 播放击中音效
+            if self.sounds_enabled and self.snd_pop:
                 try:
-                    # 可以在这里添加音效文件
-                    pass
+                    self.snd_pop.play()
                 except:
                     pass
                 
@@ -280,11 +493,10 @@ class Game:
             if balloon.active and balloon.is_grounded(ground_y):
                 balloon.active = False
                 self.hearts -= 1
-                # 确保不再处理这个气球
-                if self.sounds_enabled:
+                # 播放落地音效
+                if self.sounds_enabled and self.snd_drop:
                     try:
-                        # 可以在这里添加音效文件
-                        pass
+                        self.snd_drop.play()
                     except:
                         pass
                         
@@ -300,8 +512,20 @@ class Game:
                 if self.hearts > 0:
                     if self.current_level >= 10:
                         self.state = GameState.GAME_OVER
+                        # 播放胜利音效
+                        if self.sounds_enabled and self.snd_win:
+                            try:
+                                self.snd_win.play()
+                            except:
+                                pass
                     else:
                         self.state = GameState.LEVEL_COMPLETE
+                        # 播放通关音效
+                        if self.sounds_enabled and self.snd_level_clear:
+                            try:
+                                self.snd_level_clear.play()
+                            except:
+                                pass
                 else:
                     self.state = GameState.LEVEL_FAILED
                     
@@ -338,53 +562,69 @@ class Game:
                                0, math.pi, 3)
                                
     def draw_title_screen(self):
-        self.screen.fill(COLORS['SKY_BLUE'])
+        # 天空渐变
+        draw_vertical_gradient(self.screen, (160, 210, 235), (210, 235, 245))
         
-        # 标题
-        title_text = self.title_font.render("气球打字大作战 🎈", True, COLORS['WHITE'])
-        title_rect = title_text.get_rect(center=(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2 - 100))
-        self.screen.blit(title_text, title_rect)
+        # 轻微浮动动画
+        t = pygame.time.get_ticks() / 1000.0
+        float_y = int(math.sin(t * 1.5) * 8)
         
-        # 提示
-        hint_text = self.info_font.render("按空格键开始游戏", True, COLORS['WHITE'])
-        hint_rect = hint_text.get_rect(center=(SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2 + 50))
-        self.screen.blit(hint_text, hint_rect)
+        # 标题（带阴影）
+        draw_shadowed_text(self.screen, self.title_font, "气球打字大作战 🎈", COLORS['WHITE'], (SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2 - 140 + float_y))
         
-        # 绘制一些装饰气球
+        # CTA 按钮样式的提示
+        btn_rect = pygame.Rect(0, 0, 280, 64)
+        btn_rect.center = (SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2 + 30 + float_y)
+        hovered = btn_rect.collidepoint(pygame.mouse.get_pos())
+        btn_color = (120, 180, 240) if hovered else (100, 170, 235)
+        draw_rounded_panel(self.screen, btn_rect, btn_color, border_color=(255, 255, 255), border_width=2, radius=20, shadow=True)
+        draw_shadowed_text(self.screen, self.info_font, "按 空格 键开始游戏", COLORS['WHITE'], btn_rect.center)
+        
+        # 装饰气球（缓慢上浮）
         for i in range(5):
-            x = 200 + i * 150
-            y = 100
+            x = 200 + i * 160
+            y = 130 + int((i % 2) * 10 * math.sin(t + i))
             color = BALLOON_COLORS[i % len(BALLOON_COLORS)]
-            pygame.draw.ellipse(self.screen, color,
-                              (x - 30, y, 60, 60))
+            pygame.draw.ellipse(self.screen, (255, 255, 255), (x - 32, y - 2, 64, 64))
+            pygame.draw.ellipse(self.screen, color, (x - 30, y, 60, 60))
             text = self.info_font.render(chr(65 + i), True, COLORS['WHITE'])
             text_rect = text.get_rect(center=(x, y + 30))
             self.screen.blit(text, text_rect)
             
     def draw_game_screen(self):
-        # 绘制天空背景
-        self.screen.fill(COLORS['SKY_BLUE'])
+        # 绘制天空背景（渐变+轻微云层）
+        draw_vertical_gradient(self.screen, (160, 210, 235), (210, 235, 245))
+        # 简易云朵
+        t = pygame.time.get_ticks() / 1000.0
+        for i in range(4):
+            cx = int((i * 280 + (t * 30) % (SCREEN_WIDTH + 200)) - 100)
+            cy = 120 + i % 2 * 40
+            cloud_color = (255, 255, 255)
+            pygame.draw.ellipse(self.screen, cloud_color, (cx, cy, 140, 50))
+            pygame.draw.ellipse(self.screen, cloud_color, (cx + 40, cy - 15, 100, 60))
+            pygame.draw.ellipse(self.screen, cloud_color, (cx + 90, cy, 120, 50))
         
         # 绘制草地
         self.draw_grass()
         
-        # 绘制顶部信息栏
-        info_y = 20
+        # 绘制顶部信息栏（半透明圆角面板）
+        info_y = 12
+        panel_rect = pygame.Rect(16, 10, SCREEN_WIDTH - 32, 56)
+        panel_surface = pygame.Surface(panel_rect.size, pygame.SRCALPHA)
+        draw_rounded_panel(panel_surface, panel_surface.get_rect(), (0, 0, 0, 70), radius=14)
+        self.screen.blit(panel_surface, panel_rect.topleft)
         
         # 关卡信息
-        level_text = self.info_font.render(f"第{self.current_level}关", True, COLORS['WHITE'])
-        self.screen.blit(level_text, (20, info_y))
+        draw_shadowed_text(self.screen, self.info_font, f"第{self.current_level}关", COLORS["WHITE"], (36 + 60, info_y + 28))
         
         # 得分
-        score_text = self.info_font.render(f"得分: {self.score}", True, COLORS['WHITE'])
-        score_rect = score_text.get_rect(topright=(SCREEN_WIDTH - 20, info_y))
-        self.screen.blit(score_text, score_rect)
+        draw_shadowed_text(self.screen, self.info_font, f"得分: {self.score}", COLORS["WHITE"], (SCREEN_WIDTH - 120, info_y + 28))
         
         # 爱心
         hearts_x = SCREEN_WIDTH // 2 - 60
         for i in range(3):
             if i < self.hearts:
-                self.draw_heart(hearts_x + i * 50, info_y)
+                self.draw_heart(hearts_x + i * 50, info_y + 26)
                 
         # 绘制所有气球
         dt = self.clock.get_time() / 1000.0  # 转换为秒
@@ -406,67 +646,67 @@ class Game:
         # 检查是否超过3秒没有按键
         time_since_last_keypress = current_time - self.last_keypress_time
         if time_since_last_keypress > 3000:  # 3秒
-            # 显示提示文字在画面底部中间（红色，放大字号）
-            hint_text = self.info_font.render("🔠 检测到可能是中文输入法，请切到英文（Shift 或 Ctrl+Space）", True, COLORS['RED'])
-            hint_rect = hint_text.get_rect(center=(SCREEN_WIDTH // 2, SCREEN_HEIGHT - 50))
-            self.screen.blit(hint_text, hint_rect)
+            # 底部胶囊样式提示
+            text = "🔠 检测到可能是中文输入法，请切到英文（Shift 或 Ctrl+Space）"
+            hint_surface = self.info_font.render(text, True, COLORS['WHITE'])
+            padding_x, padding_y = 16, 8
+            pill_rect = hint_surface.get_rect()
+            pill_rect.width += padding_x * 2
+            pill_rect.height += padding_y * 2
+            pill_rect.center = (SCREEN_WIDTH // 2, SCREEN_HEIGHT - 50)
+            draw_rounded_panel(self.screen, pill_rect, (220, 80, 100, 200), radius=18, shadow=True)
+            self.screen.blit(hint_surface, hint_surface.get_rect(center=pill_rect.center))
             
     def draw_popup(self, title: str, lines: List[str], button1_text: str, button2_text: str):
         """绘制弹出提示框"""
         # 半透明背景
-        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT))
-        overlay.set_alpha(200)
-        overlay.fill(COLORS['BLACK'])
+        overlay = pygame.Surface((SCREEN_WIDTH, SCREEN_HEIGHT), pygame.SRCALPHA)
+        overlay.fill((0, 0, 0, 140))
         self.screen.blit(overlay, (0, 0))
-        
-        # 弹出框背景
-        popup_width = 600
-        popup_height = 400
+
+        # 弹出框背景（圆角+阴影）
+        popup_width = 640
+        popup_height = 420
         popup_x = (SCREEN_WIDTH - popup_width) // 2
         popup_y = (SCREEN_HEIGHT - popup_height) // 2
-        
-        # 圆角矩形（简化版，用普通矩形）
-        pygame.draw.rect(self.screen, COLORS['WHITE'],
-                        (popup_x, popup_y, popup_width, popup_height))
-        pygame.draw.rect(self.screen, COLORS['BLACK'],
-                        (popup_x, popup_y, popup_width, popup_height), 5)
-        
+        popup_rect = pygame.Rect(popup_x, popup_y, popup_width, popup_height)
+        draw_rounded_panel(self.screen, popup_rect, (255, 255, 255), border_color=(230, 230, 230), border_width=2, radius=18, shadow=True)
+
         # 标题
-        title_surface = self.game_font.render(title, True, COLORS['BLACK'])
-        title_rect = title_surface.get_rect(center=(SCREEN_WIDTH // 2, popup_y + 60))
-        self.screen.blit(title_surface, title_rect)
-        
+        draw_shadowed_text(self.screen, self.game_font, title, (60, 60, 60), (SCREEN_WIDTH // 2, popup_y + 70))
+
         # 内容行
-        y_offset = popup_y + 120
+        y_offset = popup_y + 130
         for line in lines:
-            text_surface = self.info_font.render(line, True, COLORS['BLACK'])
+            text_surface = self.info_font.render(line, True, (80, 80, 80))
             text_rect = text_surface.get_rect(center=(SCREEN_WIDTH // 2, y_offset))
             self.screen.blit(text_surface, text_rect)
-            y_offset += 40
-            
+            y_offset += 42
+
         # 按钮
-        button_y = popup_y + popup_height - 80
-        button_width = 200
-        button_height = 50
-        
+        button_y = popup_y + popup_height - 90
+        button_width = 220
+        button_height = 56
+
+        mouse_pos = pygame.mouse.get_pos()
         # 按钮1
         btn1_x = SCREEN_WIDTH // 2 - button_width - 30
         btn1_rect = pygame.Rect(btn1_x, button_y, button_width, button_height)
-        pygame.draw.rect(self.screen, COLORS['SKY_BLUE'], btn1_rect)
-        pygame.draw.rect(self.screen, COLORS['BLACK'], btn1_rect, 3)
-        btn1_text = self.button_font.render(button1_text, True, COLORS['WHITE'])
-        btn1_text_rect = btn1_text.get_rect(center=btn1_rect.center)
-        self.screen.blit(btn1_text, btn1_text_rect)
-        
+        hovered1 = btn1_rect.collidepoint(mouse_pos)
+        color1 = (120, 180, 240) if hovered1 else (100, 170, 235)
+        draw_rounded_panel(self.screen, btn1_rect, color1, border_color=(255, 255, 255), border_width=2, radius=16, shadow=True)
+        btn1_text_surface = self.button_font.render(button1_text, True, COLORS['WHITE'])
+        self.screen.blit(btn1_text_surface, btn1_text_surface.get_rect(center=btn1_rect.center))
+
         # 按钮2
         btn2_x = SCREEN_WIDTH // 2 + 30
         btn2_rect = pygame.Rect(btn2_x, button_y, button_width, button_height)
-        pygame.draw.rect(self.screen, COLORS['SKY_BLUE'], btn2_rect)
-        pygame.draw.rect(self.screen, COLORS['BLACK'], btn2_rect, 3)
-        btn2_text = self.button_font.render(button2_text, True, COLORS['WHITE'])
-        btn2_text_rect = btn2_text.get_rect(center=btn2_rect.center)
-        self.screen.blit(btn2_text, btn2_text_rect)
-        
+        hovered2 = btn2_rect.collidepoint(mouse_pos)
+        color2 = (180, 190, 200) if hovered2 else (165, 175, 185)
+        draw_rounded_panel(self.screen, btn2_rect, color2, border_color=(240, 240, 240), border_width=2, radius=16, shadow=True)
+        btn2_text_surface = self.button_font.render(button2_text, True, COLORS['WHITE'])
+        self.screen.blit(btn2_text_surface, btn2_text_surface.get_rect(center=btn2_rect.center))
+
         return btn1_rect, btn2_rect
         
     def check_button_click(self, pos, btn1_rect, btn2_rect):
