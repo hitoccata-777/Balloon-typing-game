@@ -339,6 +339,10 @@ class Game:
         
         # 输入法检测：记录最近一次按键时间
         self.last_keypress_time = None  # 最近一次收到KEYDOWN事件的时间（毫秒）
+        # 输入法提示跟踪变量
+        self.last_valid_input_time = None  # 最近一次有效 ASCII 字符输入时间（毫秒）
+        self.last_invalid_input_time = None  # 最近一次输入法拦截（无效输入）时间（毫秒）
+        self.show_input_hint = False  # 是否显示输入法提示
         
         # 音效初始化（可选）
         self.sounds_enabled = True
@@ -346,6 +350,11 @@ class Game:
             pygame.mixer.init()
         except:
             self.sounds_enabled = False
+        # 启用文本输入（用于接收 TEXTINPUT/TEXTEDITING 事件，帮助识别输入法状态）
+        try:
+            pygame.key.start_text_input()
+        except:
+            pass
         
         # 预加载音效
         self.snd_pop = None
@@ -411,8 +420,10 @@ class Game:
         }
         # 重置键盘状态
         self.last_key_states = {}
-        # 重置输入法检测（从关卡开始计时）
-        self.last_keypress_time = pygame.time.get_ticks()
+        # 重置输入法提示状态
+        self.last_valid_input_time = None
+        self.last_invalid_input_time = None
+        self.show_input_hint = False
         
     def calculate_balloon_speed(self) -> float:
         """根据关卡配置计算气球下落速度"""
@@ -636,26 +647,21 @@ class Game:
         self.draw_input_method_hint()
             
     def draw_input_method_hint(self):
-        """绘制输入法提示（轻量检测）"""
-        # 只在游戏进行中且超过3秒没有按键时才显示
+        """绘制输入法提示（仅依赖 show_input_hint）"""
         if self.state != GameState.PLAYING:
             return
-            
-        current_time = pygame.time.get_ticks()
-        
-        # 检查是否超过3秒没有按键
-        time_since_last_keypress = current_time - self.last_keypress_time
-        if time_since_last_keypress > 3000:  # 3秒
-            # 底部胶囊样式提示
-            text = "🔠 检测到可能是中文输入法，请切到英文（Shift 或 Ctrl+Space）"
-            hint_surface = self.info_font.render(text, True, COLORS['WHITE'])
-            padding_x, padding_y = 16, 8
-            pill_rect = hint_surface.get_rect()
-            pill_rect.width += padding_x * 2
-            pill_rect.height += padding_y * 2
-            pill_rect.center = (SCREEN_WIDTH // 2, SCREEN_HEIGHT - 50)
-            draw_rounded_panel(self.screen, pill_rect, (220, 80, 100, 200), radius=18, shadow=True)
-            self.screen.blit(hint_surface, hint_surface.get_rect(center=pill_rect.center))
+        if not self.show_input_hint:
+            return
+        # 底部胶囊样式提示
+        text = "🔠 检测到可能是中文输入法，请切到英文（Shift 或 Ctrl+Space）"
+        hint_surface = self.info_font.render(text, True, COLORS['WHITE'])
+        padding_x, padding_y = 16, 8
+        pill_rect = hint_surface.get_rect()
+        pill_rect.width += padding_x * 2
+        pill_rect.height += padding_y * 2
+        pill_rect.center = (SCREEN_WIDTH // 2, SCREEN_HEIGHT - 50)
+        draw_rounded_panel(self.screen, pill_rect, (220, 80, 100, 200), radius=18, shadow=True)
+        self.screen.blit(hint_surface, hint_surface.get_rect(center=pill_rect.center))
             
     def draw_popup(self, title: str, lines: List[str], button1_text: str, button2_text: str):
         """绘制弹出提示框"""
@@ -786,14 +792,50 @@ class Game:
                 if event.type == pygame.QUIT:
                     running = False
                     
+                # IME 组合输入事件（中文拼音等）
+                elif event.type == pygame.TEXTEDITING:
+                    # 收到组合输入事件，视为输入法活跃，显示提示
+                    self.last_invalid_input_time = pygame.time.get_ticks()
+                    self.show_input_hint = True
+                elif event.type == pygame.TEXTINPUT:
+                    # 如果 TEXTINPUT 包含非 ASCII，提示；ASCII 则视为有效输入
+                    if event.text and not event.text.isascii():
+                        self.last_invalid_input_time = pygame.time.get_ticks()
+                        self.show_input_hint = True
+                    elif event.text and event.text.isascii() and event.text.isalpha():
+                        self.last_valid_input_time = pygame.time.get_ticks()
+                        self.show_input_hint = False
+
                 elif event.type == pygame.KEYDOWN:
                     if self.state == GameState.TITLE:
                         if event.key == pygame.K_SPACE:
                             self.reset_level()
                             self.state = GameState.PLAYING
                     elif self.state == GameState.PLAYING:
-                        # 更新最近按键时间（用于输入法检测）
-                        self.last_keypress_time = pygame.time.get_ticks()
+                        current_time = pygame.time.get_ticks()
+                        
+                        # 输入法提示检测（更稳健的判断）
+                        is_letter_key = pygame.K_a <= event.key <= pygame.K_z
+                        special_keys = {
+                            pygame.K_LSHIFT, pygame.K_RSHIFT, pygame.K_LCTRL, pygame.K_RCTRL,
+                            pygame.K_LALT, pygame.K_RALT, pygame.K_TAB, pygame.K_ESCAPE,
+                            pygame.K_BACKSPACE, pygame.K_RETURN, pygame.K_SPACE,
+                            pygame.K_UP, pygame.K_DOWN, pygame.K_LEFT, pygame.K_RIGHT
+                        }
+                        is_special = event.key in special_keys
+                        
+                        # 条件A：unicode 为空且不是特殊键（常见于中文输入法拦截）
+                        if event.unicode == '' and not is_special:
+                            self.last_invalid_input_time = current_time
+                            self.show_input_hint = True
+                        # 条件B：unicode 存在但包含非 ASCII（如中文组成字符）
+                        elif event.unicode and not event.unicode.isascii():
+                            self.last_invalid_input_time = current_time
+                            self.show_input_hint = True
+                        # 条件C：ASCII 字母，视为有效输入，隐藏提示
+                        elif event.unicode and event.unicode.isascii() and event.unicode.isalpha():
+                            self.last_valid_input_time = current_time
+                            self.show_input_hint = False
                         
                         # 处理键盘输入（多种方式确保兼容性）
                         key_char = None
@@ -802,6 +844,7 @@ class Game:
                         if event.unicode:
                             char = event.unicode.strip()
                             if char and len(char) > 0 and char.isalpha():
+                                # 直接使用unicode字符
                                 key_char = char
                         
                         # 方法2：使用键码（备用方法）
@@ -856,6 +899,12 @@ class Game:
                 self.spawn_balloon()
                 self.check_balloon_grounded()
                 
+                # 输入法提示：无效输入出现后显示，2秒后自动隐藏
+                now = pygame.time.get_ticks()
+                if self.show_input_hint and self.last_invalid_input_time:
+                    if now - self.last_invalid_input_time > 2000:
+                        self.show_input_hint = False
+
                 # 备用键盘检测方法：使用get_pressed检查按键状态（仅作为事件驱动的补充）
                 keys = pygame.key.get_pressed()
                 current_key_states = {}
